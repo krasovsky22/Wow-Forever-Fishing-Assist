@@ -59,7 +59,7 @@ class BiteHeard(Event):
 @dataclass(frozen=True)
 class KeyPressed(Event):
     key: str
-    why: str  # "cast" | "bite" | "jump" | "quit"
+    why: str  # "cast" | "bite" | "jump" | "quit" | "lure" | "food"
 
 
 @dataclass(frozen=True)

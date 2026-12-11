@@ -21,6 +21,8 @@ STEPS = (
     ("Turn on Auto Loot", "Options > Controls."),
     ("Show the icon over the bobber", "type /console SoftTargetIconGameObject 1 once."),
     ("Quiet the game", "set Ambience and Music to 0 so the splash is easy to hear."),
+    ("Optional: lure and food", "put a lure macro (/use the lure, then /use 16) and buff "
+     "food on keys; the bot uses them again each time they run out."),
     ("Optional: a quit macro", "put /quit on a key and enter it as the quit key; the bot "
      "presses it when the time limit runs out."),
 )  # fmt: skip
@@ -88,10 +90,22 @@ class SetupPage:
             body, 2, 1, "Recast after (s)", f"{presenter.cfg.run.cast_timeout_s:g}",
             spin=(CAST_TIMEOUT_MIN_S, CAST_TIMEOUT_MAX_S, 1),
         )  # fmt: skip
-        for w in (self.cast, self.interact, self.quit, self.minutes, self.recast):
+        buffs = presenter.cfg.buffs
+        self.lure = self._field(body, 4, 0, "Lure (optional)", buffs.lure_key)
+        self.lure_minutes = self._field(
+            body, 4, 1, "Lure lasts (min)", f"{buffs.lure_minutes:g}", spin=(1, 120, 1)
+        )
+        self.food = self._field(body, 6, 0, "Food (optional)", buffs.food_key)
+        self.food_minutes = self._field(
+            body, 6, 1, "Food lasts (min)", f"{buffs.food_minutes:g}", spin=(1, 120, 1)
+        )
+        for w in (
+            self.cast, self.interact, self.quit, self.minutes, self.recast,
+            self.lure, self.lure_minutes, self.food, self.food_minutes,
+        ):  # fmt: skip
             w.bind("<Return>", lambda _e: self._save_all())
         tb.Button(body, text="Save", command=self._save_all, bootstyle="primary", width=8).grid(
-            row=3, column=2, sticky="e"
+            row=7, column=2, sticky="e"
         )
         self.mini_bar = tk.BooleanVar(value=presenter.cfg.gui.mini_bar)
         tb.Checkbutton(
@@ -100,7 +114,7 @@ class SetupPage:
             variable=self.mini_bar,
             command=self._save_mini_bar,
             style="Card.TCheckbutton",
-        ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        ).grid(row=8, column=0, columnspan=3, sticky="w", pady=(10, 0))
         self.check_updates = tk.BooleanVar(value=presenter.cfg.updates.check)
         tb.Checkbutton(
             body,
@@ -108,10 +122,10 @@ class SetupPage:
             variable=self.check_updates,
             command=self._save_check_updates,
             style="Card.TCheckbutton",
-        ).grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ).grid(row=9, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.keys_note = self.limit_note = self.recast_note = note(body, RECAST_HINT)
         self.keys_note.configure(wraplength=360)
-        self.keys_note.grid(row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.keys_note.grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
         reset_row = tb.Frame(left)
         reset_row.pack(fill="x", pady=(14, 0))
@@ -211,12 +225,16 @@ class SetupPage:
             (self.cast, cfg.game.cast_key),
             (self.interact, cfg.game.interact_key),
             (self.quit, cfg.game.quit_key),
+            (self.lure, cfg.buffs.lure_key),
+            (self.food, cfg.buffs.food_key),
             (self.bite, f"{cfg.audio.bite_threshold:.2f}"),
         ):
             entry.delete(0, "end")
             entry.insert(0, value)
         self.minutes.set(cfg.game.session_minutes)
         self.recast.set(f"{cfg.run.cast_timeout_s:g}")
+        self.lure_minutes.set(f"{cfg.buffs.lure_minutes:g}")
+        self.food_minutes.set(f"{cfg.buffs.food_minutes:g}")
         self.mini_bar.set(cfg.gui.mini_bar)
         self.check_updates.set(cfg.updates.check)
         self._pick_device()
@@ -277,6 +295,13 @@ class SetupPage:
             self.p.save_keys(self.cast.get(), self.interact.get(), self.quit.get())
         except ValueError as e:
             self.keys_note.configure(text=f"keys: {e}")
+            return
+        try:
+            self.p.save_buffs(
+                self.lure.get(), self.lure_minutes.get(), self.food.get(), self.food_minutes.get()
+            )
+        except ValueError as e:
+            self.keys_note.configure(text=f"lure/food: {e}")
             return
         self._save_session()
 

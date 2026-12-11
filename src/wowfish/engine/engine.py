@@ -129,6 +129,7 @@ class FishingEngine:
         self._last_listen = 0.0
         self._last_scores_sent = 0.0
         self._best_heard: tuple[str, float] = ("", -1.0)  # best clip score since the icon was found
+        self._buff_due: dict[str, float] = {}  # "lure"/"food": when to press its key again
 
     # -- public ------------------------------------------------------------------------------
 
@@ -265,6 +266,9 @@ class FishingEngine:
                 self._sweeping = True  # the window changed size: measure the icon again
             if found is not None:
                 self.window = found
+        if self._refresh_buffs():
+            return  # the next step stops or pauses before anything else is pressed
+        now = self._clock()
         if self.behavior.jump():
             self._press(self.cfg.behavior.jump_key, "jump")
             self._wait(self._rng.uniform(*JUMP_LANDING_S))
@@ -290,6 +294,33 @@ class FishingEngine:
             f"Pressed {key} to cast",
             f"Looking for the interact icon over the bobber for up to {limit:g} s",
         )
+
+    def _refresh_buffs(self) -> bool:
+        """Before a cast, press the lure and food keys whose buff has run out (both on the first
+        cast), waiting out each one's cast or meal. The lure goes first: using it would stand the
+        character up mid-meal. The buff runs on in the game while the bot pauses or rests, so
+        it is timed by the clock from the press. True when Stop or lost focus cut this short."""
+        b = self.cfg.buffs
+        pressed = False
+        for name, key, minutes, wait_s, doing in (
+            ("lure", b.lure_key, b.lure_minutes, b.lure_wait_s, "put on the lure"),
+            ("food", b.food_key, b.food_minutes, b.food_wait_s, "eat"),
+        ):
+            now = self._clock()
+            if not key or now < self._buff_due.get(name, -math.inf):
+                continue
+            if self._stop or self.input.is_game_focused(self.window) is False:
+                return True
+            self._press(key, name)
+            pressed = True
+            self._buff_due[name] = now + minutes * 60.0
+            self._change(
+                State.IDLE,
+                f"Pressed {key} to {doing}",
+                f"Casting in {wait_s:g} s; again in {minutes:g} min",
+            )
+            self._wait(wait_s)
+        return pressed and (self._stop or self.input.is_game_focused(self.window) is False)
 
     def _acquire(self, now: float) -> None:
         frame = self.capturer.grab()
