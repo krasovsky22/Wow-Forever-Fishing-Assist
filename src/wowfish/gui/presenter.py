@@ -47,6 +47,10 @@ def describe(event: ev.Event) -> str:
             return f"Pressed {key} to jump"
         case ev.KeyPressed(key=key, why="quit"):
             return f"Pressed {key} to quit the game"
+        case ev.KeyPressed(key=key, why="lure"):
+            return f"Pressed {key} to put on the lure"
+        case ev.KeyPressed(key=key, why="food"):
+            return f"Pressed {key} to eat"
         case ev.KeyPressed(key=key):
             return f"Pressed {key} to interact"
         case ev.Caught(by_popup=True):
@@ -264,6 +268,32 @@ class Presenter:
             save_config(replace(self.cfg, run=replace(self.cfg.run, cast_timeout_s=seconds)))
             self.reload()
         return seconds
+
+    def save_buffs(
+        self, lure_key: str, lure_minutes: str, food_key: str, food_minutes: str
+    ) -> None:
+        """Save the lure and food keys and how long each lasts (Setup tab); an empty key turns
+        that one off. Raises ValueError with a plain message when a value is wrong."""
+        new: dict[str, Any] = {}
+        for what, key, minutes in (
+            ("lure", lure_key, lure_minutes),
+            ("food", food_key, food_minutes),
+        ):
+            name = keys.normalize_key(key)
+            if name and not keys.is_supported_key(name):
+                raise ValueError(f"unsupported key {name!r}: use a letter, digit, F1-F12, or space")
+            try:
+                mins = float(minutes)
+            except ValueError:
+                raise ValueError(f"{minutes.strip() or 'empty'} is not a number") from None
+            if mins <= 0:
+                raise ValueError(f"how long the {what} lasts must be more than 0 minutes")
+            new[f"{what}_key"], new[f"{what}_minutes"] = name, mins
+        self.reload()  # a running bot may have saved a calibration since this was loaded
+        buffs = replace(self.cfg.buffs, **new)
+        if buffs != self.cfg.buffs:
+            save_config(replace(self.cfg, buffs=buffs))
+            self.reload()
 
     def save_mini_bar(self, on: bool) -> None:
         """Save gui.mini_bar from the Setup tab; used from the next Start."""

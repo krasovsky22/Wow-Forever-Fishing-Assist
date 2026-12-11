@@ -23,6 +23,7 @@ _LINE_RE = re.compile(r"\(at line (\d+), column \d+\)")
 # run.cast_timeout_s: the hard limit on one cast, from the cast key press to the recast.
 CAST_TIMEOUT_MIN_S = 5.0
 CAST_TIMEOUT_MAX_S = 120.0
+BUFF_WAIT_MAX_S = 60.0  # buffs.*_wait_s: a lure's cast or a meal never takes longer
 
 
 class ConfigError(Exception):
@@ -93,6 +94,16 @@ class BehaviorConfig:
 
 
 @dataclass(frozen=True)
+class BuffsConfig:
+    lure_key: str = ""  # an action bar lure macro; "" = off
+    lure_minutes: float = 10.0  # how long a lure lasts; it is put on again after this
+    lure_wait_s: float = 6.0  # the lure's cast time, waited out before the next cast
+    food_key: str = ""  # an action bar key with food on it; "" = off
+    food_minutes: float = 15.0  # how long the Well Fed buff lasts
+    food_wait_s: float = 12.0  # time to sit and eat; a cast stands the character up
+
+
+@dataclass(frozen=True)
 class GuiConfig:
     mini_bar: bool = True  # while fishing, a small bar over the game instead of the main window
 
@@ -110,6 +121,7 @@ class Config:
     audio: AudioConfig
     run: RunConfig = field(default_factory=RunConfig)
     behavior: BehaviorConfig = field(default_factory=BehaviorConfig)
+    buffs: BuffsConfig = field(default_factory=BuffsConfig)
     gui: GuiConfig = field(default_factory=GuiConfig)
     updates: UpdatesConfig = field(default_factory=UpdatesConfig)
 
@@ -120,6 +132,7 @@ _SECTIONS: dict[str, type] = {
     "audio": AudioConfig,
     "run": RunConfig,
     "behavior": BehaviorConfig,
+    "buffs": BuffsConfig,
     "gui": GuiConfig,
     "updates": UpdatesConfig,
 }
@@ -366,6 +379,17 @@ def _validate(path: Path, cfg: Config) -> None:
         "must be 0 or positive and leave run.key_hold_ms - jitter at 10 or more",
     )
     check(is_supported_key(b.jump_key), "behavior.jump_key", "must be a supported key name")
+    f = cfg.buffs
+    for what in ("lure", "food"):
+        key = getattr(f, f"{what}_key")
+        check(not key or is_supported_key(key), f"buffs.{what}_key",
+              "must be empty or a supported key name")  # fmt: skip
+        check(getattr(f, f"{what}_minutes") > 0, f"buffs.{what}_minutes", "must be positive")
+        check(
+            0 <= getattr(f, f"{what}_wait_s") <= BUFF_WAIT_MAX_S,
+            f"buffs.{what}_wait_s",
+            f"must be between 0 and {BUFF_WAIT_MAX_S:g} seconds",
+        )
 
 
 def to_toml(cfg: Config) -> str:

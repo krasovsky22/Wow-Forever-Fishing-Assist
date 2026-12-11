@@ -73,6 +73,25 @@ key_hold_jitter_ms = 0
 jump_chance = 0.0
 jump_key = "space"
 
+[buffs]
+# Put a lure on the pole and eat food again each time they run out. Both off by default: empty
+# key = off. Each is pressed before the first cast, then again every *_minutes.
+# Keybind of an action bar macro that puts the lure on the pole, for example:
+#   /use Aquadynamic Fish Attractor
+#   /use 16
+lure_key = ""
+# How long the lure lasts, in minutes.
+lure_minutes = 10.0
+# Seconds to wait after pressing lure_key, so the lure's cast finishes before the next cast.
+lure_wait_s = 6.0
+# Keybind of the food on your action bar (buff food, for Well Fed).
+food_key = ""
+# How long the food's buff lasts, in minutes.
+food_minutes = 15.0
+# Seconds to sit and eat before casting again. Casting stands you up and stops the meal, so
+# make it long enough for the buff to land (most buff food: 10 s).
+food_wait_s = 12.0
+
 [gui]
 # While fishing, hide the main window behind the game and show a small bar over it with the
 # state, the numbers, Stop, and Open. false = keep the main window as it is.

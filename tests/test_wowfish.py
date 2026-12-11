@@ -34,7 +34,9 @@ from wowfish.cli import _setup_logging, app
 from wowfish.config import (
     AudioConfig,
     BehaviorConfig,
+    BuffsConfig,
     Config,
+    ConfigError,
     GameConfig,
     RunConfig,
     VisionConfig,
@@ -485,11 +487,13 @@ def _fish(
     game: GameConfig | None = None,
     pond: _Pond | None = None,
     run: RunConfig | None = None,
+    buffs: BuffsConfig | None = None,
 ) -> tuple[_Pond, list[str]]:
     """Fish for `minutes`, or until the session limit in `game` stops the engine."""
     pond = pond or _Pond()
     cfg = Config(game=game or GameConfig(), vision=VisionConfig(), audio=AudioConfig(),
-                 run=run or RunConfig(), behavior=behavior)  # fmt: skip
+                 run=run or RunConfig(), behavior=behavior,
+                 buffs=buffs or BuffsConfig())  # fmt: skip
     engine = FishingEngine(
         cfg, pond.window,
         capturer=pond, input_device=pond, audio_source=pond, detector=pond, matcher=pond,
@@ -571,6 +575,57 @@ def test_session_limit_quits_the_game_only_when_asked():
     pond, lines = _fish(BehaviorConfig(), 5, game, pond)
     assert pond.pressed == []
     assert any("left it running" in line for line in lines)
+
+
+def test_lure_and_food_are_used_again_when_they_run_out():
+    """With lure and food keys set, both are pressed before the first cast (lure first, so the
+    meal is not cut short), then each again once its time is up, never mid-cast. Each wait is
+    over before the next cast. Without keys, neither is pressed."""
+    buffs = BuffsConfig(lure_key="7", lure_minutes=10, food_key="8", food_minutes=15)
+    pond, lines = _fish(BehaviorConfig(), 31, buffs=buffs)
+    keys = [k for _, k, _ in pond.pressed]
+    assert keys[:3] == ["7", "8", "1"]
+    lures = [t for t, k, _ in pond.pressed if k == "7"]
+    meals = [t for t, k, _ in pond.pressed if k == "8"]
+    assert len(lures) == 4 and len(meals) == 3
+    assert all(600 <= b - a < 660 for a, b in itertools.pairwise(lures))
+    assert all(900 <= b - a < 960 for a, b in itertools.pairwise(meals))
+    for i, (t, k, _) in enumerate(pond.pressed[:-1]):
+        nxt_t, nxt_k, _ = pond.pressed[i + 1]
+        if k == "7":
+            assert nxt_k in ("8", "1") and nxt_t - t >= buffs.lure_wait_s - 1e-6
+        if k == "8":
+            assert nxt_k == "1" and nxt_t - t >= buffs.food_wait_s - 1e-6
+        if nxt_k in ("7", "8"):
+            assert k in ("f", "7")  # only between casts
+    assert any("Pressed 7 to put on the lure" in line for line in lines)
+    assert any("Pressed 8 to eat" in line for line in lines)
+
+    pond, _ = _fish(BehaviorConfig(), 31)
+    assert {k for _, k, _ in pond.pressed} == {"1", "f"}
+
+
+def test_buff_settings_are_checked_and_saved(tmp_path, monkeypatch):
+    path = tmp_path / "config.toml"
+    for bad, key in (
+        ('lure_key = "nope"', "buffs.lure_key"),
+        ("food_minutes = 0", "buffs.food_minutes"),
+        ("lure_wait_s = 61", "buffs.lure_wait_s"),
+    ):
+        path.write_text(f"[buffs]\n{bad}\n", encoding="utf-8")
+        with pytest.raises(ConfigError, match=key):
+            load_config(path)
+
+    monkeypatch.setenv("WOWFISH_HOME", str(tmp_path))
+    p = Presenter(build_engine=lambda *a, **k: None, list_devices=lambda: [],
+                  find_window=lambda _: None)  # fmt: skip
+    p.save_buffs("7", "10", "", "15")
+    assert (p.cfg.buffs.lure_key, p.cfg.buffs.food_key) == ("7", "")
+    with pytest.raises(ValueError, match="unsupported key"):
+        p.save_buffs("??", "10", "", "15")
+    with pytest.raises(ValueError, match="not a number"):
+        p.save_buffs("7", "x", "", "15")
+    assert p.cfg.buffs.lure_minutes == 10
 
 
 class _AwayPond(_Pond):
