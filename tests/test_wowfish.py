@@ -17,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
 
+import cv2
 import numpy as np
 import pytest
 import tomlkit
@@ -501,6 +502,7 @@ def _fish(
         cfg, pond.window,
         capturer=pond, input_device=pond, audio_source=pond, detector=pond, matcher=pond,
         find_window=pond.find, clock=pond.clock, sleep=pond.sleep, rng=random.Random(7),
+        buff_icons={},  # no icons: by the clock
     )  # fmt: skip
     while pond.t < minutes * 60 and engine.state is not State.STOPPED:
         engine.step()
@@ -722,47 +724,28 @@ def test_with_picked_icons_the_bot_waits_for_each_buff_to_show():
     assert [k for _, k, _ in pond.pressed][:2] == ["8", "1"]
 
 
-def test_buff_icon_is_found_along_its_row_and_saved(tmp_path, monkeypatch):
+def test_shipped_buff_icons_are_found_at_any_ui_size():
+    """The shipped lure and Well Fed icons are found in the top of the window whatever the UI
+    scale, are not mistaken for each other, and are not seen when the buff is gone."""
     rng = np.random.default_rng(3)
-    frame = np.full((600, 1000, 3), 40, np.uint8)
-    icon = rng.integers(0, 255, (40, 40, 3), dtype=np.uint8)
-    frame[20:60, 900:940] = icon
-    crop = buff_icon.crop_icon(frame, (900, 20, 40, 40))
-    assert crop.shape[:2] == (32, 32)
-    with pytest.raises(ValueError, match="flat"):
-        buff_icon.crop_icon(frame, (100, 300, 40, 40))
-    with pytest.raises(ValueError, match="too small"):
-        buff_icon.crop_icon(frame, (900, 20, 6, 6))
-
-    found = buff_icon.BuffIcon(crop, 40 / 600)
-    x, y, w, h = found.band(1000, 600)
-    moved = np.full_like(frame, 40)
-    moved[30:70, 700:740] = icon  # another buff came: it moved along and down a bit
-    assert found.seen(moved[y : y + h, x : x + w])
-    assert not found.seen(np.full_like(frame, 40)[y : y + h, x : x + w])
-    assert y + h < 300  # the action bars at the bottom are never looked at
-
-    monkeypatch.setenv("WOWFISH_HOME", str(tmp_path))
-    p = Presenter(build_engine=lambda *a, **k: None, list_devices=lambda: [],
-                  find_window=lambda _: None)  # fmt: skip
-    assert p.buff_icon_png("food") is None
-    p.save_buff_icon("food", frame, (900, 20, 40, 40))
-    assert abs(p.cfg.buffs.food_icon_y - 40 / 600) < 1e-6 and p.buff_icon_png("food")
-    loaded = buff_icon.BuffIcon.load("food", p.cfg.buffs.food_icon_y)
-    assert loaded is not None and np.array_equal(loaded.template, crop)
-    p.clear_buff_icon("food")
-    assert p.cfg.buffs.food_icon_y == 0 and buff_icon.BuffIcon.load("food", 0.5) is None
-
-
-def test_icon_picker_maps_drags_back_to_the_frame():
-    from wowfish.gui import icon_picker as ip
-
-    scale = ip.fit_scale(2576, 1434, *ip.FIT)
-    box = ip.view_to_frame((100, 10, 20, 20), scale)
-    assert abs(box[0] - 100 / scale) <= 1 and abs(box[2] - 20 / scale) <= 1
-    region = ip.zoom_region((2550, 5, 40, 40), 2576, 1434)
-    assert region == (2530, 0, 46, 65)
-    assert ip.view_to_frame((80, 0, 80, 80), 8.0, region[:2]) == (2540, 0, 10, 10)
+    for h, ui in ((1836, 1.0), (1080, 1.0), (1440, 0.8), (1080, 1.25)):
+        w = h * 16 // 9
+        frame = rng.integers(60, 120, (h, w, 3), dtype=np.uint8)  # busy, like the game
+        icons = {n: buff_icon.BuffIcon.load(n) for n in ("lure", "food")}
+        x = w - 200
+        for icon in icons.values():
+            tpl = icon.template
+            size = round(tpl.shape[1] * h / buff_icon.REF_HEIGHT * ui)
+            frame[10 : 10 + size, x : x + size] = cv2.resize(tpl, (size, size))
+            x -= size + 15
+        for icon in icons.values():
+            bx, by, bw, bh = icon.band(w, h)
+            assert icon.seen(frame[by : by + bh, bx : bx + bw]), (h, ui)
+        gone = frame.copy()
+        gone[:, w - 400 :] = rng.integers(60, 120, (h, 400, 3), dtype=np.uint8)
+        for icon in icons.values():
+            bx, by, bw, bh = icon.band(w, h)
+            assert not icon.seen(gone[by : by + bh, bx : bx + bw]), (h, ui)
 
 
 class _AwayPond(_Pond):

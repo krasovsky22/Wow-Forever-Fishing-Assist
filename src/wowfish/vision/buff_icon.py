@@ -1,10 +1,10 @@
 """Spot a buff (Well Fed, the lure on the pole) by its icon in the game's buff bar.
 
-The player picks the icon once from a grab of the game (Setup tab); the crop is saved as a PNG
-in the data folder, with how far down the window it sat. Buffs come and go, so the icon moves
-along its row, and the bar may wrap: it is looked for across the full width, in a band a few
-icon heights above and below where it was picked. The crop is taken a little inside the
-icon's edge, so the frame and the timer text under it, which change, are left out.
+The icons are always the same (cheese for Well Fed, a hook with a pink worm for the lure), so
+they ship with wowfish, cut a little inside the icon's edge so the frame and the timer text
+under it, which change, are left out. They are looked for across the top of the window at a
+range of sizes, since UI scale and resolution change how big they are; once found, only that
+size and the ones next to it are tried.
 """
 
 from __future__ import annotations
@@ -14,85 +14,65 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from wowfish import paths
 from wowfish.capture import Box
 
-THRESHOLD = 0.8  # normalized correlation with the picked icon
-BAND_ICONS = 3  # the band spans this many icon heights above and below the picked spot
-INSET = 0.1  # each side of a picked box is pulled in by this share of its size
-MIN_SIDE_PX = 8  # a pick smaller than this (after the inset) is refused
-MIN_STD = 8.0  # a flat crop (one colour) matches anything; refused
-NAMES = ("lure", "food")
+THRESHOLD = 0.8  # normalized correlation with the shipped icon (found ~0.98, absent < 0.6)
+REF_HEIGHT = 1836  # the game window's height in the shots the icons were cut from
+SCALES = tuple(round(0.6 + 0.1 * i, 1) for i in range(9))  # x the height ratio: 0.6 to 1.4
+TOP_SHARE = 0.35  # the icons are looked for in this top share of the window
+MIN_SIDE_PX = 8  # sizes that would shrink an icon below this are skipped
 
 
 def icon_path(name: str) -> Path:
-    return paths.data_dir() / f"buff_{name}.png"
+    from wowfish.assets import asset_dir
 
-
-def crop_icon(frame: np.ndarray, box: Box) -> np.ndarray:
-    """The part of `frame` inside `box` (x, y, w, h), pulled in by INSET. Raises ValueError
-    with a plain message when the result is too small or too plain to recognize."""
-    x, y, w, h = box
-    dx, dy = round(w * INSET), round(h * INSET)
-    x0, y0 = max(0, x + dx), max(0, y + dy)
-    x1, y1 = min(frame.shape[1], x + w - dx), min(frame.shape[0], y + h - dy)
-    if x1 - x0 < MIN_SIDE_PX or y1 - y0 < MIN_SIDE_PX:
-        raise ValueError("draw the box around the whole icon; that one is too small")
-    crop = np.ascontiguousarray(frame[y0:y1, x0:x1])
-    if float(crop.std()) < MIN_STD:
-        raise ValueError("that box is one flat colour; draw it around the buff's icon")
-    return crop
-
-
-def save_icon(name: str, crop: np.ndarray) -> Path:
-    path = icon_path(name)
-    ok, buf = cv2.imencode(".png", crop)
-    if not ok:
-        raise ValueError("cannot encode the icon as PNG")
-    path.write_bytes(buf.tobytes())  # not cv2.imwrite: it fails on non-ASCII paths on Windows
-    return path
-
-
-def load_icon(name: str) -> np.ndarray | None:
-    path = icon_path(name)
-    if not path.exists():
-        return None
-    img = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)
-    return img
-
-
-def delete_icon(name: str) -> None:
-    icon_path(name).unlink(missing_ok=True)
+    return asset_dir() / "buffs" / f"{name}.png"
 
 
 class BuffIcon:
-    def __init__(self, template: np.ndarray, y_frac: float) -> None:
+    def __init__(self, template: np.ndarray) -> None:
         self.template = template
-        self.y_frac = y_frac  # the icon's centre, as a share of the window height
+        self._height = REF_HEIGHT  # the window height of the last band() call
+        self._found: float | None = None  # the size (of SCALES) it was last found at
 
     @classmethod
-    def load(cls, name: str, y_frac: float) -> BuffIcon | None:
-        """The saved icon for `name`, or None when none was picked (y_frac 0) or it is gone."""
-        if y_frac <= 0:
+    def load(cls, name: str) -> BuffIcon | None:
+        """The shipped icon for "lure" or "food", or None if it is missing."""
+        path = icon_path(name)
+        if not path.exists():
             return None
-        template = load_icon(name)
-        return None if template is None else cls(template, y_frac)
+        img = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)
+        return None if img is None else cls(img)
 
     def band(self, width: int, height: int) -> Box:
-        """Where to look, in window pixels: the full width, a few icon heights around the
-        picked row."""
-        th = self.template.shape[0]
-        cy = round(self.y_frac * height)
-        y0 = max(0, cy - BAND_ICONS * th)
-        y1 = min(height, cy + BAND_ICONS * th)
-        return (0, y0, width, max(1, y1 - y0))
+        """Where to look, in window pixels: the top of the window, full width."""
+        self._height = height
+        return (0, 0, width, max(1, round(height * TOP_SHARE)))
 
     def score(self, crop: np.ndarray) -> float:
+        """Best score over the sizes the icon may have at this window height. Once found,
+        only that size and its neighbours are tried: UI scale does not change while fishing,
+        and the full sweep is slow."""
+        if self._found is None:
+            scales = SCALES
+        else:
+            i = SCALES.index(self._found)
+            scales = SCALES[max(0, i - 1) : i + 2]
+        ratio = self._height / REF_HEIGHT
         th, tw = self.template.shape[:2]
-        if crop.shape[0] < th or crop.shape[1] < tw:
-            return -1.0
-        res = cv2.matchTemplate(crop, self.template, cv2.TM_CCOEFF_NORMED)
-        return float(np.nan_to_num(res, nan=-1.0).max())
+        best, best_s = -1.0, None
+        for s in scales:
+            size = (round(tw * s * ratio), round(th * s * ratio))
+            if min(size) < MIN_SIDE_PX or crop.shape[0] < size[1] or crop.shape[1] < size[0]:
+                continue
+            tpl = cv2.resize(self.template, size, interpolation=cv2.INTER_AREA)
+            res = cv2.matchTemplate(crop, tpl, cv2.TM_CCOEFF_NORMED)
+            score = float(np.nan_to_num(res, nan=-1.0).max())
+            if score > best:
+                best, best_s = score, s
+        if best >= THRESHOLD:
+            self._found = best_s
+        return best
 
     def seen(self, crop: np.ndarray) -> bool:
         return self.score(crop) >= THRESHOLD

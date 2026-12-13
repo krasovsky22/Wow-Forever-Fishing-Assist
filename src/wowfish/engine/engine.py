@@ -134,7 +134,7 @@ class FishingEngine:
         self._last_scores_sent = 0.0
         self._best_heard: tuple[str, float] = ("", -1.0)  # best clip score since the icon was found
         self._buff_due: dict[str, float] = {}  # "lure"/"food": when to press/look again
-        # "lure"/"food" -> the buff's picked icon (vision.buff_icon.BuffIcon), or None: by timer
+        # "lure"/"food" -> the buff's icon (vision.buff_icon.BuffIcon), or None: go by the clock
         self._buff_icons = buff_icons if buff_icons is not None else _real_buff_icons(cfg)
 
     # -- public ------------------------------------------------------------------------------
@@ -305,12 +305,11 @@ class FishingEngine:
         """Before a cast, put the lure on and eat when their buff has run out; the lure goes
         first, since using it would stand the character up mid-meal.
 
-        With a picked icon, "run out" is "its icon is not in the buff bar": the key is pressed
-        and the bot waits until the icon shows (at most *_wait_s), pressing again up to
-        BUFF_TRIES times; if it never shows (out of food, in combat...) fishing goes on and the
-        buff is tried again after *_minutes. Without an icon it goes by the clock: pressed on
-        the first cast, then every *_minutes, each time waiting out *_wait_s. The buff runs on
-        in the game while the bot pauses or rests, so the clock counts those too.
+        "Run out" is "its icon is not in the buff bar": the key is pressed and the bot waits
+        until the icon shows (at most *_wait_s), pressing again up to BUFF_TRIES times; if it
+        never shows (out of food, in combat...) fishing goes on and the buff is tried again
+        after *_minutes. If the shipped icon cannot be loaded it goes by the clock: pressed on
+        the first cast, then every *_minutes, each time waiting out *_wait_s.
 
         True when Stop or lost focus cut this short."""
         b = self.cfg.buffs
@@ -710,8 +709,8 @@ def _real_buff_icons(cfg: Config) -> dict[str, Any]:
     from wowfish.vision.buff_icon import BuffIcon
 
     return {
-        "lure": BuffIcon.load("lure", cfg.buffs.lure_icon_y),
-        "food": BuffIcon.load("food", cfg.buffs.food_icon_y),
+        "lure": BuffIcon.load("lure") if cfg.buffs.lure_key else None,
+        "food": BuffIcon.load("food") if cfg.buffs.food_key else None,
     }
 
 

@@ -9,7 +9,6 @@ from wowfish.gui import image, theme
 from wowfish.gui.presenter import (
     CALIBRATE_WATCH_S,
     CalibrateDone,
-    IconGrab,
     Presenter,
     VerifyDone,
     View,
@@ -28,7 +27,7 @@ STEPS = (
      "presses it when the time limit runs out."),
 )  # fmt: skip
 BUFF_NAMES = ("lure", "food")
-BUFFS_HINT = "Pick icon: have the buff up, click Pick, switch to the game; it is grabbed after 5 s."
+BUFFS_HINT = "Out of lures or food? Untick Use; the key is kept."
 CHECKLIST_FOOTER = "Then press Start fishing on the Fish tab."
 RECAST_HINT = "Recast after: 1-2 s more than a cast lasts in the game."
 VERIFY_HINT = "Click, then fish by hand until a fish bites (records for 60 s)."
@@ -178,12 +177,11 @@ class SetupPage:
         # -- lure and food --------------------------------------------------------------------
         buffs_card, body = theme.card(
             right, "Lure and food (optional)",
-            "Used again each time they run out. With a picked icon the bot checks the buff bar "
-            "before every cast and waits until the buff shows; without one it goes by the "
-            "minutes.",
+            "Before every cast the bot looks for the lure and Well Fed icons in the buff bar; "
+            "if one is missing it presses its key and waits until the buff shows.",
         )  # fmt: skip
         buffs_card.pack(fill="x", pady=(14, 0))
-        for col, text in enumerate(("Use", "Key", "Lasts (min)", "Wait (s)", "Buff icon")):
+        for col, text in enumerate(("Use", "Key", "Lasts (min)", "Wait (s)")):
             tb.Label(body, text=text, style="CardMuted.TLabel").grid(
                 row=0, column=col, sticky="w", padx=(0 if col == 0 else 8, 0)
             )
@@ -191,7 +189,7 @@ class SetupPage:
         for row, name in enumerate(BUFF_NAMES, start=1):
             self.buff_rows[name] = self._buff_row(body, row, name)
         save_row = tb.Frame(body, style="CardBody.TFrame")
-        save_row.grid(row=3, column=0, columnspan=5, sticky="ew", pady=(8, 0))
+        save_row.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(8, 0))
         tb.Button(save_row, text="Save", command=self._save_buffs, bootstyle="primary",
                   width=8).pack(side="right")  # fmt: skip
         self.buffs_note = tb.Label(
@@ -252,7 +250,6 @@ class SetupPage:
             w["key"].insert(0, getattr(cfg.buffs, f"{name}_key"))
             w["minutes"].set(f"{getattr(cfg.buffs, f'{name}_minutes'):g}")
             w["wait"].set(f"{getattr(cfg.buffs, f'{name}_wait_s'):g}")
-            self._show_icon(name)
         self.buffs_note.configure(text=BUFFS_HINT)
         self.mini_bar.set(cfg.gui.mini_bar)
         self.check_updates.set(cfg.updates.check)
@@ -318,7 +315,7 @@ class SetupPage:
         self._save_session()
 
     def _buff_row(self, parent: Any, row: int, name: str) -> dict[str, Any]:
-        """One row of the Lure and food card: key, minutes, wait, the icon and its buttons."""
+        """One row of the Lure and food card: use, key, minutes, wait."""
         import tkinter as tk
 
         import ttkbootstrap as tb
@@ -338,42 +335,12 @@ class SetupPage:
         for col, w in enumerate((key, minutes, wait), start=1):
             w.grid(row=row, column=col, sticky="w", padx=(8, 0), pady=(6, 0))
             w.bind("<Return>", lambda _e: self._save_buffs())
-        icon_cell = tb.Frame(parent, style="CardBody.TFrame")
-        icon_cell.grid(row=row, column=4, sticky="w", padx=(8, 0), pady=(6, 0))
-        preview = tb.Label(icon_cell, text="none", style="CardMuted.TLabel", width=5)
-        preview.pack(side="left")
-        pick = tb.Button(icon_cell, text="Pick", bootstyle="info-outline",
-                         command=lambda: self._pick_icon(name))  # fmt: skip
-        pick.pack(side="left", padx=(6, 0))
-        clear = tb.Button(icon_cell, text="Clear", bootstyle="secondary-outline",
-                          command=lambda: self._clear_icon(name))  # fmt: skip
-        clear.pack(side="left", padx=(6, 0))
-        widgets = {"on": on, "key": key, "minutes": minutes, "wait": wait, "preview": preview,
-                   "pick": pick, "clear": clear, "photo": None}  # fmt: skip
-        self.buff_rows = getattr(self, "buff_rows", {})
-        self.buff_rows[name] = widgets
-        self._show_icon(name)
-        return widgets
-
-    def _show_icon(self, name: str) -> None:
-        w = self.buff_rows[name]
-        png = self.p.buff_icon_png(name)
-        if png is None:
-            w["photo"] = None
-            w["preview"].configure(image="", text="none")
-            w["clear"].configure(state="disabled")
-            return
-        photo = image.photo_from_png(png)
-        while photo.height() > 32:  # keep the row short
-            photo = photo.subsample(2)
-        w["photo"] = photo
-        w["preview"].configure(image=photo, text="")
-        w["clear"].configure(state="normal")
+        return {"on": on, "key": key, "minutes": minutes, "wait": wait}
 
     def _toggle_buff(self, name: str) -> None:
         on = bool(self.buff_rows[name]["on"].get())
         self.p.save_buff_on(name, on)
-        state = "on" if on else "off: not used, its key and icon are kept"
+        state = "on" if on else "off: not used, its key is kept"
         self.buffs_note.configure(text=f"{name.capitalize()} {state}; from the next Start.")
 
     def _save_buffs(self) -> None:
@@ -387,35 +354,6 @@ class SetupPage:
             self.buffs_note.configure(text=str(e))
             return
         self.buffs_note.configure(text="Saved; used from the next Start.")
-
-    def _pick_icon(self, name: str) -> None:
-        for row in self.buff_rows.values():
-            row["pick"].configure(state="disabled")
-        self.p.grab_for_icon(name)
-
-    def _clear_icon(self, name: str) -> None:
-        self.p.clear_buff_icon(name)
-        self._show_icon(name)
-        self.buffs_note.configure(
-            text=f"{name.capitalize()} icon cleared; it goes by the minutes from the next Start."
-        )
-
-    def _icon_grabbed(self, name: str, frame: Any) -> None:
-        from wowfish.gui.icon_picker import IconPicker
-
-        def keep(box: Any) -> str | None:
-            try:
-                self.p.save_buff_icon(name, frame, box)
-            except ValueError as e:
-                return str(e)
-            self._show_icon(name)
-            self.buffs_note.configure(
-                text=f"{name.capitalize()} icon saved; used from the next Start."
-            )
-            return None
-
-        title = "Pick the Well Fed icon" if name == "food" else "Pick the lure's icon"
-        IconPicker(self.frame, frame, title, keep)
 
     def _save_session(self) -> None:
         """Save both session settings; the note says what was saved or what is wrong."""
@@ -529,8 +467,6 @@ class SetupPage:
             self.level_text.configure(text=level + score)
         if view.verify_status:
             self.verify_note.configure(text=view.verify_status)
-        if view.icon_status:
-            self.buffs_note.configure(text=view.icon_status)
         if view.calibrate_status:
             self.cal_note.configure(text=view.calibrate_status)
         for item, line in zip(view.log_events, view.new_lines, strict=True):
@@ -563,22 +499,11 @@ class SetupPage:
                 case WorkerFailed(what="verify the bite"):
                     self.verify_note.configure(text=line)
                     self._verify_finished()
-                case IconGrab(name=name, frame=frame):
-                    self.buffs_note.configure(text="Pick the icon in the new window.")
-                    self._enable_picks()
-                    self._icon_grabbed(name, frame)
-                case WorkerFailed(what="grab the game"):
-                    self.buffs_note.configure(text=line)
-                    self._enable_picks()
                 case WorkerFailed(what="calibrate"):
                     self.cal_note.configure(text=line)
                     self.cal_button.configure(state="normal")
                 case WorkerFailed():
                     self._meter_error = line
-
-    def _enable_picks(self) -> None:
-        for row in self.buff_rows.values():
-            row["pick"].configure(state="normal")
 
     def _verify_finished(self) -> None:
         self.verify_button.configure(state="normal")

@@ -25,7 +25,6 @@ from wowfish.input import keys
 
 GAME_TITLE = "World of Warcraft"
 BLOCK = 1024
-ICON_GRAB_DELAY_S = 5.0  # time to switch to the game before it is grabbed for a buff icon
 CALIBRATE_WATCH_S = 30.0  # how long the calibration keeps grabbing frames for the gear icon
 
 
@@ -111,12 +110,6 @@ class VerifyDone:
 
 
 @dataclass(frozen=True)
-class IconGrab:
-    name: str  # "lure" | "food"
-    frame: np.ndarray  # the whole game window, BGR
-
-
-@dataclass(frozen=True)
 class WorkerFailed:
     what: str
     message: str
@@ -150,7 +143,6 @@ class View:
     listening: bool = False  # the meter or the bite recording is reading audio
     verify_status: str = ""  # what the bite recording is doing; empty when idle
     calibrate_status: str = ""  # what the calibration is doing; empty when idle
-    icon_status: str = ""  # the countdown before a grab for a buff icon; empty when idle
     stats_values: ev.Stats | None = None  # the numbers behind `stats`, for the stat tiles
 
 
@@ -228,7 +220,6 @@ class Presenter:
         # Written by the setup workers, read by the GUI tick.
         self.verify_status = ""
         self.calibrate_status = ""
-        self.icon_status = ""
         self._record_level: float | None = None
 
     # -- config -----------------------------------------------------------------------------
@@ -316,45 +307,10 @@ class Presenter:
             self.reload()
 
     def save_buff_on(self, name: str, on: bool) -> None:
-        """Turn the lure or food on or off (Setup tab), keeping its key and icon; used from the
+        """Turn the lure or food on or off (Setup tab), keeping its key; used from the
         next Start."""
         self.reload()
         buffs = replace(self.cfg.buffs, **{f"{name}_on": on})
-        if buffs != self.cfg.buffs:
-            save_config(replace(self.cfg, buffs=buffs))
-            self.reload()
-
-    def save_buff_icon(self, name: str, frame: np.ndarray, box: tuple[int, int, int, int]) -> bytes:
-        """Keep the buff icon in `box` (x, y, w, h in `frame`'s pixels) for "lure" or "food":
-        from the next Start the bot looks for it before each cast. Returns the saved icon as
-        PNG. Raises ValueError with a plain message when the box is no good."""
-        from wowfish.vision import buff_icon
-
-        crop = buff_icon.crop_icon(frame, box)
-        buff_icon.save_icon(name, crop)
-        y_frac = (box[1] + box[3] / 2) / frame.shape[0]
-        self._save_icon_y(name, min(max(y_frac, 1e-6), 0.999999))
-        return image.bgr_to_png_bytes(crop)
-
-    def clear_buff_icon(self, name: str) -> None:
-        """Forget the buff icon for "lure" or "food": the bot goes by the clock again."""
-        from wowfish.vision import buff_icon
-
-        buff_icon.delete_icon(name)
-        self._save_icon_y(name, 0.0)
-
-    def buff_icon_png(self, name: str) -> bytes | None:
-        """The saved icon for "lure" or "food" as PNG, or None when none is in use."""
-        from wowfish.vision import buff_icon
-
-        if getattr(self.cfg.buffs, f"{name}_icon_y") <= 0:
-            return None
-        crop = buff_icon.load_icon(name)
-        return None if crop is None else image.bgr_to_png_bytes(crop)
-
-    def _save_icon_y(self, name: str, y_frac: float) -> None:
-        self.reload()
-        buffs = replace(self.cfg.buffs, **{f"{name}_icon_y": y_frac})
         if buffs != self.cfg.buffs:
             save_config(replace(self.cfg, buffs=buffs))
             self.reload()
@@ -556,7 +512,6 @@ class Presenter:
             listening=self.meter_running or self._record_level is not None,
             verify_status=self.verify_status,
             calibrate_status=self.calibrate_status,
-            icon_status=self.icon_status,
             stats_values=self.stats_values,
         )  # fmt: skip
 
@@ -615,8 +570,6 @@ class Presenter:
                 return (
                     f"Bite check: no bite stood out (everything at most {r.floor:.2f}); try again"
                 )
-            case IconGrab(name=name):
-                return f"Grabbed the game to pick the {name} buff icon"
             case WorkerFailed(what=what, message=message):
                 return f"Cannot {what}: {message}"
         return str(item)
@@ -666,38 +619,6 @@ class Presenter:
             result = WorkerFailed("calibrate", str(e))
         finally:
             self.calibrate_status = ""  # before the result, so the result's words stay up
-        self._results.put(result)
-
-    def grab_for_icon(self, name: str, delay_s: float = ICON_GRAB_DELAY_S) -> None:
-        """Grab the game window after `delay_s` (time to switch to the game) for picking the
-        lure or food buff icon; the frame comes back as IconGrab, or WorkerFailed."""
-        threading.Thread(
-            target=self._icon_grab_worker, args=(name, delay_s), name="wowfish-icon", daemon=True
-        ).start()
-
-    def _icon_grab_worker(self, name: str, delay_s: float) -> None:
-        result: object
-        try:
-            deadline = time.monotonic() + delay_s
-            while (left := deadline - time.monotonic()) > 0:
-                self.icon_status = (
-                    f"Switch to the game with the buff up: grabbing it in {left:.0f} s..."
-                )
-                time.sleep(min(0.2, left))
-            window = self._find_window("World of Warcraft")
-            if window is None:
-                raise RuntimeError("World of Warcraft window not found; is the game running?")
-            cap = self._get_capturer(window)
-            cap.open(window)
-            try:
-                frame = cap.grab()
-            finally:
-                cap.close()
-            result = IconGrab(name, frame)
-        except Exception as e:
-            result = WorkerFailed("grab the game", str(e))
-        finally:
-            self.icon_status = ""
         self._results.put(result)
 
     def record_and_verify(self, seconds: float = 60.0, selector: str | None = None) -> None:
