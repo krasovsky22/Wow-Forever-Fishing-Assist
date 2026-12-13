@@ -315,6 +315,15 @@ class Presenter:
             save_config(replace(self.cfg, buffs=buffs))
             self.reload()
 
+    def save_buff_on(self, name: str, on: bool) -> None:
+        """Turn the lure or food on or off (Setup tab), keeping its key and icon; used from the
+        next Start."""
+        self.reload()
+        buffs = replace(self.cfg.buffs, **{f"{name}_on": on})
+        if buffs != self.cfg.buffs:
+            save_config(replace(self.cfg, buffs=buffs))
+            self.reload()
+
     def save_buff_icon(self, name: str, frame: np.ndarray, box: tuple[int, int, int, int]) -> bytes:
         """Keep the buff icon in `box` (x, y, w, h in `frame`'s pixels) for "lure" or "food":
         from the next Start the bot looks for it before each cast. Returns the saved icon as

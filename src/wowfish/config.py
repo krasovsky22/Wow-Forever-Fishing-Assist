@@ -95,10 +95,12 @@ class BehaviorConfig:
 
 @dataclass(frozen=True)
 class BuffsConfig:
+    lure_on: bool = True  # off: never put on, keeping the key and icon for later
     lure_key: str = ""  # an action bar lure macro; "" = off
     lure_minutes: float = 10.0  # how long a lure lasts; it is put on again after this
     lure_wait_s: float = 6.0  # the lure's cast time, waited out before the next cast
     lure_icon_y: float = 0.0  # where its picked buff icon sits (share of window height); 0 = none
+    food_on: bool = True  # as lure_on, for the food
     food_key: str = ""  # an action bar key with food on it; "" = off
     food_minutes: float = 15.0  # how long the Well Fed buff lasts
     food_wait_s: float = 17.0  # time to sit and eat; a cast stands the character up

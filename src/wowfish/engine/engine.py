@@ -315,12 +315,12 @@ class FishingEngine:
         True when Stop or lost focus cut this short."""
         b = self.cfg.buffs
         pressed = False
-        for name, key, minutes, wait_s, doing in (
-            ("lure", b.lure_key, b.lure_minutes, b.lure_wait_s, "put on the lure"),
-            ("food", b.food_key, b.food_minutes, b.food_wait_s, "eat"),
+        for name, on, key, minutes, wait_s, doing in (
+            ("lure", b.lure_on, b.lure_key, b.lure_minutes, b.lure_wait_s, "put on the lure"),
+            ("food", b.food_on, b.food_key, b.food_minutes, b.food_wait_s, "eat"),
         ):
             now = self._clock()
-            if not key or now < self._buff_due.get(name, -math.inf):
+            if not on or not key or now < self._buff_due.get(name, -math.inf):
                 continue
             icon = self._buff_icons.get(name)
             if icon is not None and self._buff_seen(icon) is not False:

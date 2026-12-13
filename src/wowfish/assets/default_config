@@ -79,6 +79,8 @@ jump_key = "space"
 # *_minutes. With one (Setup tab > Lure and food > Pick icon), the bot looks for the buff's
 # icon before every cast instead: missing = press the key, then wait until the icon shows
 # (up to *_wait_s), pressing again up to 3 times.
+# Use the lure at all. false = never, keeping its key and icon for when you have lures again.
+lure_on = true
 # Keybind of an action bar macro that puts the lure on the pole, for example:
 #   /use Aquadynamic Fish Attractor
 #   /use 16
@@ -90,6 +92,8 @@ lure_wait_s = 6.0
 # Where the lure's picked buff icon sits, as a share of the window height. Set by Pick icon;
 # 0 = no icon, go by lure_minutes.
 lure_icon_y = 0.0
+# As lure_on, for the food.
+food_on = true
 # Keybind of the food on your action bar (buff food, for Well Fed).
 food_key = ""
 # How long the food's buff lasts, in minutes.

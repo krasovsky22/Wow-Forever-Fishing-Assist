@@ -206,6 +206,7 @@ back to its default, or press **Reset settings** (top right of the app) or run
 | `updates.skipped_version` | `""` | A release you chose to skip; it is not offered again, newer ones are. |
 | `buffs.lure_key` / `buffs.lure_minutes` / `buffs.lure_wait_s` | `""` / `10` / `6` | A key with a lure macro (`/use Aquadynamic Fish Attractor` then `/use 16`), how long the lure lasts, and the longest wait for it to go on. Empty key = off. |
 | `buffs.food_key` / `buffs.food_minutes` / `buffs.food_wait_s` | `""` / `15` / `17` | A key with buff food, how long Well Fed lasts, and the longest time to sit and eat (most fishing food needs 15 s). Empty key = off. |
+| `buffs.lure_on` / `buffs.food_on` | `true` | **Use** tick boxes on the Setup tab. Off = never used, keeping the key and icon for when you have lures or food again. |
 | `buffs.lure_icon_y` / `buffs.food_icon_y` | `0` | Set by **Pick** on the Setup tab. With an icon picked, the bot looks for it in the buff bar before each cast; if missing it presses the key and waits until the icon shows (up to the wait), 3 tries, then fishes on and retries after the minutes. 0 = no icon, go by the minutes. Pick again after changing resolution or UI scale. |
 | `[behavior]` | all off | Breaks, reaction delay, skipped bites, key-hold jitter and random jumps. See the comments in the file. |
 

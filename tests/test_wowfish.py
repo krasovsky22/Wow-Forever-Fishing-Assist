@@ -632,6 +632,8 @@ def test_buff_settings_are_checked_and_saved(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="food wait"):
         p.save_buffs("7", "10", "6", "", "15", "61")
     assert p.cfg.buffs.lure_minutes == 10 and BuffsConfig().food_wait_s >= 15
+    p.save_buff_on("lure", False)
+    assert p.cfg.buffs.lure_on is False and p.cfg.buffs.lure_key == "7"
 
 
 class _BuffPond(_Pond):
@@ -711,6 +713,13 @@ def test_with_picked_icons_the_bot_waits_for_each_buff_to_show():
     pond = _BuffPond(up_at_start=("7", "8"))
     _fish_with_icons(pond, 5, buffs)
     assert {k for _, k, _ in pond.pressed} == {"1", "f"}
+
+    pond = _BuffPond()  # out of both: turned off, the keys stay but are never pressed
+    _fish_with_icons(pond, 5, replace(buffs, lure_on=False, food_on=False))
+    assert {k for _, k, _ in pond.pressed} == {"1", "f"}
+    pond = _BuffPond()
+    _fish_with_icons(pond, 5, replace(buffs, lure_on=False))
+    assert [k for _, k, _ in pond.pressed][:2] == ["8", "1"]
 
 
 def test_buff_icon_is_found_along_its_row_and_saved(tmp_path, monkeypatch):

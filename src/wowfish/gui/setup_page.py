@@ -183,7 +183,7 @@ class SetupPage:
             "minutes.",
         )  # fmt: skip
         buffs_card.pack(fill="x", pady=(14, 0))
-        for col, text in enumerate(("", "Key", "Lasts (min)", "Wait (s)", "Buff icon")):
+        for col, text in enumerate(("Use", "Key", "Lasts (min)", "Wait (s)", "Buff icon")):
             tb.Label(body, text=text, style="CardMuted.TLabel").grid(
                 row=0, column=col, sticky="w", padx=(0 if col == 0 else 8, 0)
             )
@@ -247,6 +247,7 @@ class SetupPage:
         self.minutes.set(cfg.game.session_minutes)
         self.recast.set(f"{cfg.run.cast_timeout_s:g}")
         for name, w in self.buff_rows.items():
+            w["on"].set(getattr(cfg.buffs, f"{name}_on"))
             w["key"].delete(0, "end")
             w["key"].insert(0, getattr(cfg.buffs, f"{name}_key"))
             w["minutes"].set(f"{getattr(cfg.buffs, f'{name}_minutes'):g}")
@@ -318,12 +319,16 @@ class SetupPage:
 
     def _buff_row(self, parent: Any, row: int, name: str) -> dict[str, Any]:
         """One row of the Lure and food card: key, minutes, wait, the icon and its buttons."""
+        import tkinter as tk
+
         import ttkbootstrap as tb
 
         b = self.p.cfg.buffs
-        tb.Label(parent, text=name.capitalize(), style="Card.TLabel").grid(
-            row=row, column=0, sticky="w", pady=(6, 0)
-        )
+        on = tk.BooleanVar(value=getattr(b, f"{name}_on"))
+        tb.Checkbutton(
+            parent, text=name.capitalize(), variable=on, style="Card.TCheckbutton",
+            command=lambda: self._toggle_buff(name),
+        ).grid(row=row, column=0, sticky="w", pady=(6, 0))  # fmt: skip
         key = tb.Entry(parent, width=6)
         key.insert(0, getattr(b, f"{name}_key"))
         minutes = tb.Spinbox(parent, from_=1, to=120, increment=1, width=5)
@@ -343,7 +348,7 @@ class SetupPage:
         clear = tb.Button(icon_cell, text="Clear", bootstyle="secondary-outline",
                           command=lambda: self._clear_icon(name))  # fmt: skip
         clear.pack(side="left", padx=(6, 0))
-        widgets = {"key": key, "minutes": minutes, "wait": wait, "preview": preview,
+        widgets = {"on": on, "key": key, "minutes": minutes, "wait": wait, "preview": preview,
                    "pick": pick, "clear": clear, "photo": None}  # fmt: skip
         self.buff_rows = getattr(self, "buff_rows", {})
         self.buff_rows[name] = widgets
@@ -364,6 +369,12 @@ class SetupPage:
         w["photo"] = photo
         w["preview"].configure(image=photo, text="")
         w["clear"].configure(state="normal")
+
+    def _toggle_buff(self, name: str) -> None:
+        on = bool(self.buff_rows[name]["on"].get())
+        self.p.save_buff_on(name, on)
+        state = "on" if on else "off: not used, its key and icon are kept"
+        self.buffs_note.configure(text=f"{name.capitalize()} {state}; from the next Start.")
 
     def _save_buffs(self) -> None:
         w = self.buff_rows
