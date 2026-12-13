@@ -98,9 +98,11 @@ class BuffsConfig:
     lure_key: str = ""  # an action bar lure macro; "" = off
     lure_minutes: float = 10.0  # how long a lure lasts; it is put on again after this
     lure_wait_s: float = 6.0  # the lure's cast time, waited out before the next cast
+    lure_icon_y: float = 0.0  # where its picked buff icon sits (share of window height); 0 = none
     food_key: str = ""  # an action bar key with food on it; "" = off
     food_minutes: float = 15.0  # how long the Well Fed buff lasts
-    food_wait_s: float = 12.0  # time to sit and eat; a cast stands the character up
+    food_wait_s: float = 17.0  # time to sit and eat; a cast stands the character up
+    food_icon_y: float = 0.0  # as lure_icon_y, for the food's buff
 
 
 @dataclass(frozen=True)
@@ -390,6 +392,7 @@ def _validate(path: Path, cfg: Config) -> None:
             f"buffs.{what}_wait_s",
             f"must be between 0 and {BUFF_WAIT_MAX_S:g} seconds",
         )
+        check(0 <= getattr(f, f"{what}_icon_y") < 1, f"buffs.{what}_icon_y", "must be in [0, 1)")
 
 
 def to_toml(cfg: Config) -> str:

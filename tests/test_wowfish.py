@@ -6,6 +6,7 @@ system, or Tk is touched, so a failure means the code or the assets changed, not
 from __future__ import annotations
 
 import itertools
+import math
 import random
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -53,6 +55,7 @@ from wowfish.input import _quartz as input_quartz
 from wowfish.input import get_input_device
 from wowfish.input._wayland import keycodes_from_keymap
 from wowfish.input.keys import MAC_KEYCODES, SUPPORTED_KEYS
+from wowfish.vision import buff_icon
 from wowfish.vision.matcher import IconMatch, IconMatcher
 from wowfish.vision.template import load_icon_templates, template_for_size
 
@@ -619,13 +622,138 @@ def test_buff_settings_are_checked_and_saved(tmp_path, monkeypatch):
     monkeypatch.setenv("WOWFISH_HOME", str(tmp_path))
     p = Presenter(build_engine=lambda *a, **k: None, list_devices=lambda: [],
                   find_window=lambda _: None)  # fmt: skip
-    p.save_buffs("7", "10", "", "15")
-    assert (p.cfg.buffs.lure_key, p.cfg.buffs.food_key) == ("7", "")
+    p.save_buffs("7", "10", "6", "", "15", "20")
+    b = p.cfg.buffs
+    assert (b.lure_key, b.food_key, b.food_wait_s) == ("7", "", 20.0)
     with pytest.raises(ValueError, match="unsupported key"):
-        p.save_buffs("??", "10", "", "15")
+        p.save_buffs("??", "10", "6", "", "15", "17")
     with pytest.raises(ValueError, match="not a number"):
-        p.save_buffs("7", "x", "", "15")
-    assert p.cfg.buffs.lure_minutes == 10
+        p.save_buffs("7", "x", "6", "", "15", "17")
+    with pytest.raises(ValueError, match="food wait"):
+        p.save_buffs("7", "10", "6", "", "15", "61")
+    assert p.cfg.buffs.lure_minutes == 10 and BuffsConfig().food_wait_s >= 15
+
+
+class _BuffPond(_Pond):
+    """A pond with a buff bar: pressing the lure key "7" or the food key "8" puts its buff up
+    `lands_s` later (never, for one listed in `out_of`), for `lasts_s`."""
+
+    LANDS_S: ClassVar[dict[str, float]] = {"7": 5.0, "8": 15.0}
+    LASTS_S: ClassVar[dict[str, float]] = {"7": 600.0, "8": 900.0}
+
+    def __init__(self, out_of: tuple[str, ...] = (), up_at_start: tuple[str, ...] = ()) -> None:
+        super().__init__()
+        self.out_of = out_of
+        self.up: dict[str, tuple[float, float]] = {k: (0.0, self.LASTS_S[k]) for k in up_at_start}
+
+    def press_key(self, key: str, hold_s: float) -> None:
+        super().press_key(key, hold_s)
+        if key in self.LANDS_S and key not in self.out_of:
+            start = self.t + self.LANDS_S[key]
+            self.up[key] = (start, start + self.LASTS_S[key])
+
+    def buff_up(self, key: str) -> bool:
+        start, end = self.up.get(key, (math.inf, math.inf))
+        return start <= self.t < end
+
+
+class _FakeIcon:
+    def __init__(self, pond: _BuffPond, key: str) -> None:
+        self.pond, self.key = pond, key
+
+    def band(self, width: int, height: int):
+        return (0, 0, width, height)
+
+    def seen(self, crop) -> bool:
+        return self.pond.buff_up(self.key)
+
+
+def _fish_with_icons(pond: _BuffPond, minutes: float, buffs: BuffsConfig) -> list[str]:
+    cfg = Config(game=GameConfig(), vision=VisionConfig(), audio=AudioConfig(), buffs=buffs)
+    engine = FishingEngine(
+        cfg, pond.window,
+        capturer=pond, input_device=pond, audio_source=pond, detector=pond, matcher=pond,
+        find_window=pond.find, clock=pond.clock, sleep=pond.sleep, rng=random.Random(7),
+        buff_icons={"lure": _FakeIcon(pond, "7"), "food": _FakeIcon(pond, "8")},
+    )  # fmt: skip
+    while pond.t < minutes * 60 and engine.state is not State.STOPPED:
+        engine.step()
+    return [describe(e) for e in engine.events.queue]
+
+
+def test_with_picked_icons_the_bot_waits_for_each_buff_to_show():
+    """With icons, each key is pressed only when its buff is not in the buff bar, and the next
+    cast waits until the buff shows (not the whole wait). A buff that never shows is pressed 3
+    times, then fishing goes on and it is tried again after its minutes. A buff already up at
+    the start is left alone."""
+    buffs = BuffsConfig(lure_key="7", lure_minutes=10, food_key="8", food_minutes=15,
+                        food_wait_s=20.0)  # fmt: skip
+    pond = _BuffPond()
+    lines = _fish_with_icons(pond, 40, buffs)
+    keys = [k for _, k, _ in pond.pressed]
+    assert keys[:3] == ["7", "8", "1"]
+    lure_at, food_at, cast_at = (t for t, *_ in pond.pressed[:3])
+    assert 5.0 <= food_at - lure_at < 6.5  # the lure's 5 s, not more
+    assert 15.0 <= cast_at - food_at < 16.5  # ate the whole 15 s, then cast before 20 s
+    for key, lasts in (("7", 600), ("8", 900)):
+        times = [t for t, k, _ in pond.pressed if k == key]
+        assert len(times) == 40 * 60 // (lasts + 30) + 1
+        assert all(lasts <= b - a < lasts + 60 for a, b in itertools.pairwise(times))
+    assert any("The food buff is up after 16 s. Casting." in line for line in lines)
+
+    pond = _BuffPond(out_of=("8",))
+    lines = _fish_with_icons(pond, 20, buffs)
+    food = [t for t, k, _ in pond.pressed if k == "8"]
+    assert len(food) == 6 and 900 <= food[3] - food[2] < 960
+    assert sum("did not show after pressing 8 3 times" in line for line in lines) == 2
+    assert [k for _, k, _ in pond.pressed].count("f") > 10  # fishing went on
+
+    pond = _BuffPond(up_at_start=("7", "8"))
+    _fish_with_icons(pond, 5, buffs)
+    assert {k for _, k, _ in pond.pressed} == {"1", "f"}
+
+
+def test_buff_icon_is_found_along_its_row_and_saved(tmp_path, monkeypatch):
+    rng = np.random.default_rng(3)
+    frame = np.full((600, 1000, 3), 40, np.uint8)
+    icon = rng.integers(0, 255, (40, 40, 3), dtype=np.uint8)
+    frame[20:60, 900:940] = icon
+    crop = buff_icon.crop_icon(frame, (900, 20, 40, 40))
+    assert crop.shape[:2] == (32, 32)
+    with pytest.raises(ValueError, match="flat"):
+        buff_icon.crop_icon(frame, (100, 300, 40, 40))
+    with pytest.raises(ValueError, match="too small"):
+        buff_icon.crop_icon(frame, (900, 20, 6, 6))
+
+    found = buff_icon.BuffIcon(crop, 40 / 600)
+    x, y, w, h = found.band(1000, 600)
+    moved = np.full_like(frame, 40)
+    moved[30:70, 700:740] = icon  # another buff came: it moved along and down a bit
+    assert found.seen(moved[y : y + h, x : x + w])
+    assert not found.seen(np.full_like(frame, 40)[y : y + h, x : x + w])
+    assert y + h < 300  # the action bars at the bottom are never looked at
+
+    monkeypatch.setenv("WOWFISH_HOME", str(tmp_path))
+    p = Presenter(build_engine=lambda *a, **k: None, list_devices=lambda: [],
+                  find_window=lambda _: None)  # fmt: skip
+    assert p.buff_icon_png("food") is None
+    p.save_buff_icon("food", frame, (900, 20, 40, 40))
+    assert abs(p.cfg.buffs.food_icon_y - 40 / 600) < 1e-6 and p.buff_icon_png("food")
+    loaded = buff_icon.BuffIcon.load("food", p.cfg.buffs.food_icon_y)
+    assert loaded is not None and np.array_equal(loaded.template, crop)
+    p.clear_buff_icon("food")
+    assert p.cfg.buffs.food_icon_y == 0 and buff_icon.BuffIcon.load("food", 0.5) is None
+
+
+def test_icon_picker_maps_drags_back_to_the_frame():
+    from wowfish.gui import icon_picker as ip
+
+    scale = ip.fit_scale(2576, 1434, *ip.FIT)
+    box = ip.view_to_frame((100, 10, 20, 20), scale)
+    assert abs(box[0] - 100 / scale) <= 1 and abs(box[2] - 20 / scale) <= 1
+    region = ip.zoom_region((2550, 5, 40, 40), 2576, 1434)
+    assert region == (2530, 0, 46, 65)
+    assert ip.view_to_frame((80, 0, 80, 80), 8.0, region[:2]) == (2540, 0, 10, 10)
 
 
 class _AwayPond(_Pond):

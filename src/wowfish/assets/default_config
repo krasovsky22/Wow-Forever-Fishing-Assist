@@ -75,7 +75,10 @@ jump_key = "space"
 
 [buffs]
 # Put a lure on the pole and eat food again each time they run out. Both off by default: empty
-# key = off. Each is pressed before the first cast, then again every *_minutes.
+# key = off. Without a picked icon, each is pressed before the first cast, then again every
+# *_minutes. With one (Setup tab > Lure and food > Pick icon), the bot looks for the buff's
+# icon before every cast instead: missing = press the key, then wait until the icon shows
+# (up to *_wait_s), pressing again up to 3 times.
 # Keybind of an action bar macro that puts the lure on the pole, for example:
 #   /use Aquadynamic Fish Attractor
 #   /use 16
@@ -84,13 +87,18 @@ lure_key = ""
 lure_minutes = 10.0
 # Seconds to wait after pressing lure_key, so the lure's cast finishes before the next cast.
 lure_wait_s = 6.0
+# Where the lure's picked buff icon sits, as a share of the window height. Set by Pick icon;
+# 0 = no icon, go by lure_minutes.
+lure_icon_y = 0.0
 # Keybind of the food on your action bar (buff food, for Well Fed).
 food_key = ""
 # How long the food's buff lasts, in minutes.
 food_minutes = 15.0
 # Seconds to sit and eat before casting again. Casting stands you up and stops the meal, so
-# make it long enough for the buff to land (most buff food: 10 s).
-food_wait_s = 12.0
+# make it longer than the food needs for its buff to land (15 s for most fishing food).
+food_wait_s = 17.0
+# As lure_icon_y, for the food's buff (Well Fed).
+food_icon_y = 0.0
 
 [gui]
 # While fishing, hide the main window behind the game and show a small bar over it with the

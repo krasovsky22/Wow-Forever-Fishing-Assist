@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from wowfish.config import CAST_TIMEOUT_MAX_S, CAST_TIMEOUT_MIN_S
+from wowfish.config import BUFF_WAIT_MAX_S, CAST_TIMEOUT_MAX_S, CAST_TIMEOUT_MIN_S
 from wowfish.gui import image, theme
 from wowfish.gui.presenter import (
     CALIBRATE_WATCH_S,
     CalibrateDone,
+    IconGrab,
     Presenter,
     VerifyDone,
     View,
@@ -22,10 +23,12 @@ STEPS = (
     ("Show the icon over the bobber", "type /console SoftTargetIconGameObject 1 once."),
     ("Quiet the game", "set Ambience and Music to 0 so the splash is easy to hear."),
     ("Optional: lure and food", "put a lure macro (/use the lure, then /use 16) and buff "
-     "food on keys; the bot uses them again each time they run out."),
+     "food on keys, and enter them under Lure and food."),
     ("Optional: a quit macro", "put /quit on a key and enter it as the quit key; the bot "
      "presses it when the time limit runs out."),
 )  # fmt: skip
+BUFF_NAMES = ("lure", "food")
+BUFFS_HINT = "Pick icon: have the buff up, click Pick, switch to the game; it is grabbed after 5 s."
 CHECKLIST_FOOTER = "Then press Start fishing on the Fish tab."
 RECAST_HINT = "Recast after: 1-2 s more than a cast lasts in the game."
 VERIFY_HINT = "Click, then fish by hand until a fish bites (records for 60 s)."
@@ -90,22 +93,10 @@ class SetupPage:
             body, 2, 1, "Recast after (s)", f"{presenter.cfg.run.cast_timeout_s:g}",
             spin=(CAST_TIMEOUT_MIN_S, CAST_TIMEOUT_MAX_S, 1),
         )  # fmt: skip
-        buffs = presenter.cfg.buffs
-        self.lure = self._field(body, 4, 0, "Lure (optional)", buffs.lure_key)
-        self.lure_minutes = self._field(
-            body, 4, 1, "Lure lasts (min)", f"{buffs.lure_minutes:g}", spin=(1, 120, 1)
-        )
-        self.food = self._field(body, 6, 0, "Food (optional)", buffs.food_key)
-        self.food_minutes = self._field(
-            body, 6, 1, "Food lasts (min)", f"{buffs.food_minutes:g}", spin=(1, 120, 1)
-        )
-        for w in (
-            self.cast, self.interact, self.quit, self.minutes, self.recast,
-            self.lure, self.lure_minutes, self.food, self.food_minutes,
-        ):  # fmt: skip
+        for w in (self.cast, self.interact, self.quit, self.minutes, self.recast):
             w.bind("<Return>", lambda _e: self._save_all())
         tb.Button(body, text="Save", command=self._save_all, bootstyle="primary", width=8).grid(
-            row=7, column=2, sticky="e"
+            row=3, column=2, sticky="e"
         )
         self.mini_bar = tk.BooleanVar(value=presenter.cfg.gui.mini_bar)
         tb.Checkbutton(
@@ -114,7 +105,7 @@ class SetupPage:
             variable=self.mini_bar,
             command=self._save_mini_bar,
             style="Card.TCheckbutton",
-        ).grid(row=8, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(10, 0))
         self.check_updates = tk.BooleanVar(value=presenter.cfg.updates.check)
         tb.Checkbutton(
             body,
@@ -122,10 +113,10 @@ class SetupPage:
             variable=self.check_updates,
             command=self._save_check_updates,
             style="Card.TCheckbutton",
-        ).grid(row=9, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ).grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.keys_note = self.limit_note = self.recast_note = note(body, RECAST_HINT)
         self.keys_note.configure(wraplength=360)
-        self.keys_note.grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.keys_note.grid(row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
         reset_row = tb.Frame(left)
         reset_row.pack(fill="x", pady=(14, 0))
@@ -184,6 +175,30 @@ class SetupPage:
         )  # fmt: skip
         self.verify_note.pack(side="left", padx=(10, 0))
 
+        # -- lure and food --------------------------------------------------------------------
+        buffs_card, body = theme.card(
+            right, "Lure and food (optional)",
+            "Used again each time they run out. With a picked icon the bot checks the buff bar "
+            "before every cast and waits until the buff shows; without one it goes by the "
+            "minutes.",
+        )  # fmt: skip
+        buffs_card.pack(fill="x", pady=(14, 0))
+        for col, text in enumerate(("", "Key", "Lasts (min)", "Wait (s)", "Buff icon")):
+            tb.Label(body, text=text, style="CardMuted.TLabel").grid(
+                row=0, column=col, sticky="w", padx=(0 if col == 0 else 8, 0)
+            )
+        self.buff_rows: dict[str, dict[str, Any]] = {}
+        for row, name in enumerate(BUFF_NAMES, start=1):
+            self.buff_rows[name] = self._buff_row(body, row, name)
+        save_row = tb.Frame(body, style="CardBody.TFrame")
+        save_row.grid(row=3, column=0, columnspan=5, sticky="ew", pady=(8, 0))
+        tb.Button(save_row, text="Save", command=self._save_buffs, bootstyle="primary",
+                  width=8).pack(side="right")  # fmt: skip
+        self.buffs_note = tb.Label(
+            save_row, text=BUFFS_HINT, style="CardMuted.TLabel", wraplength=380, justify="left"
+        )
+        self.buffs_note.pack(side="left")
+
         # -- calibration ----------------------------------------------------------------------
         cal, body = theme.card(right, "Gear icon", "What the bot looks for over the bobber.")
         cal.pack(fill="both", expand=True, pady=(14, 0))
@@ -225,16 +240,19 @@ class SetupPage:
             (self.cast, cfg.game.cast_key),
             (self.interact, cfg.game.interact_key),
             (self.quit, cfg.game.quit_key),
-            (self.lure, cfg.buffs.lure_key),
-            (self.food, cfg.buffs.food_key),
             (self.bite, f"{cfg.audio.bite_threshold:.2f}"),
         ):
             entry.delete(0, "end")
             entry.insert(0, value)
         self.minutes.set(cfg.game.session_minutes)
         self.recast.set(f"{cfg.run.cast_timeout_s:g}")
-        self.lure_minutes.set(f"{cfg.buffs.lure_minutes:g}")
-        self.food_minutes.set(f"{cfg.buffs.food_minutes:g}")
+        for name, w in self.buff_rows.items():
+            w["key"].delete(0, "end")
+            w["key"].insert(0, getattr(cfg.buffs, f"{name}_key"))
+            w["minutes"].set(f"{getattr(cfg.buffs, f'{name}_minutes'):g}")
+            w["wait"].set(f"{getattr(cfg.buffs, f'{name}_wait_s'):g}")
+            self._show_icon(name)
+        self.buffs_note.configure(text=BUFFS_HINT)
         self.mini_bar.set(cfg.gui.mini_bar)
         self.check_updates.set(cfg.updates.check)
         self._pick_device()
@@ -296,14 +314,97 @@ class SetupPage:
         except ValueError as e:
             self.keys_note.configure(text=f"keys: {e}")
             return
+        self._save_session()
+
+    def _buff_row(self, parent: Any, row: int, name: str) -> dict[str, Any]:
+        """One row of the Lure and food card: key, minutes, wait, the icon and its buttons."""
+        import ttkbootstrap as tb
+
+        b = self.p.cfg.buffs
+        tb.Label(parent, text=name.capitalize(), style="Card.TLabel").grid(
+            row=row, column=0, sticky="w", pady=(6, 0)
+        )
+        key = tb.Entry(parent, width=6)
+        key.insert(0, getattr(b, f"{name}_key"))
+        minutes = tb.Spinbox(parent, from_=1, to=120, increment=1, width=5)
+        minutes.set(f"{getattr(b, f'{name}_minutes'):g}")
+        wait = tb.Spinbox(parent, from_=0, to=BUFF_WAIT_MAX_S, increment=1, width=5)
+        wait.set(f"{getattr(b, f'{name}_wait_s'):g}")
+        for col, w in enumerate((key, minutes, wait), start=1):
+            w.grid(row=row, column=col, sticky="w", padx=(8, 0), pady=(6, 0))
+            w.bind("<Return>", lambda _e: self._save_buffs())
+        icon_cell = tb.Frame(parent, style="CardBody.TFrame")
+        icon_cell.grid(row=row, column=4, sticky="w", padx=(8, 0), pady=(6, 0))
+        preview = tb.Label(icon_cell, text="none", style="CardMuted.TLabel", width=5)
+        preview.pack(side="left")
+        pick = tb.Button(icon_cell, text="Pick", bootstyle="info-outline",
+                         command=lambda: self._pick_icon(name))  # fmt: skip
+        pick.pack(side="left", padx=(6, 0))
+        clear = tb.Button(icon_cell, text="Clear", bootstyle="secondary-outline",
+                          command=lambda: self._clear_icon(name))  # fmt: skip
+        clear.pack(side="left", padx=(6, 0))
+        widgets = {"key": key, "minutes": minutes, "wait": wait, "preview": preview,
+                   "pick": pick, "clear": clear, "photo": None}  # fmt: skip
+        self.buff_rows = getattr(self, "buff_rows", {})
+        self.buff_rows[name] = widgets
+        self._show_icon(name)
+        return widgets
+
+    def _show_icon(self, name: str) -> None:
+        w = self.buff_rows[name]
+        png = self.p.buff_icon_png(name)
+        if png is None:
+            w["photo"] = None
+            w["preview"].configure(image="", text="none")
+            w["clear"].configure(state="disabled")
+            return
+        photo = image.photo_from_png(png)
+        while photo.height() > 32:  # keep the row short
+            photo = photo.subsample(2)
+        w["photo"] = photo
+        w["preview"].configure(image=photo, text="")
+        w["clear"].configure(state="normal")
+
+    def _save_buffs(self) -> None:
+        w = self.buff_rows
         try:
             self.p.save_buffs(
-                self.lure.get(), self.lure_minutes.get(), self.food.get(), self.food_minutes.get()
-            )
+                w["lure"]["key"].get(), w["lure"]["minutes"].get(), w["lure"]["wait"].get(),
+                w["food"]["key"].get(), w["food"]["minutes"].get(), w["food"]["wait"].get(),
+            )  # fmt: skip
         except ValueError as e:
-            self.keys_note.configure(text=f"lure/food: {e}")
+            self.buffs_note.configure(text=str(e))
             return
-        self._save_session()
+        self.buffs_note.configure(text="Saved; used from the next Start.")
+
+    def _pick_icon(self, name: str) -> None:
+        for row in self.buff_rows.values():
+            row["pick"].configure(state="disabled")
+        self.p.grab_for_icon(name)
+
+    def _clear_icon(self, name: str) -> None:
+        self.p.clear_buff_icon(name)
+        self._show_icon(name)
+        self.buffs_note.configure(
+            text=f"{name.capitalize()} icon cleared; it goes by the minutes from the next Start."
+        )
+
+    def _icon_grabbed(self, name: str, frame: Any) -> None:
+        from wowfish.gui.icon_picker import IconPicker
+
+        def keep(box: Any) -> str | None:
+            try:
+                self.p.save_buff_icon(name, frame, box)
+            except ValueError as e:
+                return str(e)
+            self._show_icon(name)
+            self.buffs_note.configure(
+                text=f"{name.capitalize()} icon saved; used from the next Start."
+            )
+            return None
+
+        title = "Pick the Well Fed icon" if name == "food" else "Pick the lure's icon"
+        IconPicker(self.frame, frame, title, keep)
 
     def _save_session(self) -> None:
         """Save both session settings; the note says what was saved or what is wrong."""
@@ -417,6 +518,8 @@ class SetupPage:
             self.level_text.configure(text=level + score)
         if view.verify_status:
             self.verify_note.configure(text=view.verify_status)
+        if view.icon_status:
+            self.buffs_note.configure(text=view.icon_status)
         if view.calibrate_status:
             self.cal_note.configure(text=view.calibrate_status)
         for item, line in zip(view.log_events, view.new_lines, strict=True):
@@ -449,11 +552,22 @@ class SetupPage:
                 case WorkerFailed(what="verify the bite"):
                     self.verify_note.configure(text=line)
                     self._verify_finished()
+                case IconGrab(name=name, frame=frame):
+                    self.buffs_note.configure(text="Pick the icon in the new window.")
+                    self._enable_picks()
+                    self._icon_grabbed(name, frame)
+                case WorkerFailed(what="grab the game"):
+                    self.buffs_note.configure(text=line)
+                    self._enable_picks()
                 case WorkerFailed(what="calibrate"):
                     self.cal_note.configure(text=line)
                     self.cal_button.configure(state="normal")
                 case WorkerFailed():
                     self._meter_error = line
+
+    def _enable_picks(self) -> None:
+        for row in self.buff_rows.values():
+            row["pick"].configure(state="normal")
 
     def _verify_finished(self) -> None:
         self.verify_button.configure(state="normal")
