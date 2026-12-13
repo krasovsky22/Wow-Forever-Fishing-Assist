@@ -51,6 +51,9 @@ IGNORE_PAD = 1.5  # an ignored spot is masked this many icon sizes either side o
 MIN_IGNORE_HALF_PX = 24
 UI_SAME_SPOT_PX = 2  # a UI gear matches on the same pixel each time; a bobber never lands twice
 UI_SCAN_MAX = 3  # gear-like matches looked for on screen before each cast
+BUFF_TRIES = 3  # with a picked icon: key presses before giving up on a buff until its next time
+BUFF_POLL_S = 0.5  # while eating or putting on the lure, look for the buff's icon this often
+BUFF_SETTLE_S = 0.5  # after the icon shows, so the cast does not land on the buff's last frame
 LATE_INTERACT_S = 1.5  # a bite heard just before a pause is still worth Interact this long after
 
 
@@ -76,6 +79,7 @@ class FishingEngine:
         box_interval_s: float = 0.25,
         lost_after: int = 3,
         catch_popup: Any = None,
+        buff_icons: dict[str, Any] | None = None,
     ) -> None:
         self.cfg = cfg
         self.window = window
@@ -129,7 +133,9 @@ class FishingEngine:
         self._last_listen = 0.0
         self._last_scores_sent = 0.0
         self._best_heard: tuple[str, float] = ("", -1.0)  # best clip score since the icon was found
-        self._buff_due: dict[str, float] = {}  # "lure"/"food": when to press its key again
+        self._buff_due: dict[str, float] = {}  # "lure"/"food": when to press/look again
+        # "lure"/"food" -> the buff's icon (vision.buff_icon.BuffIcon), or None: go by the clock
+        self._buff_icons = buff_icons if buff_icons is not None else _real_buff_icons(cfg)
 
     # -- public ------------------------------------------------------------------------------
 
@@ -296,31 +302,84 @@ class FishingEngine:
         )
 
     def _refresh_buffs(self) -> bool:
-        """Before a cast, press the lure and food keys whose buff has run out (both on the first
-        cast), waiting out each one's cast or meal. The lure goes first: using it would stand the
-        character up mid-meal. The buff runs on in the game while the bot pauses or rests, so
-        it is timed by the clock from the press. True when Stop or lost focus cut this short."""
+        """Before a cast, put the lure on and eat when their buff has run out; the lure goes
+        first, since using it would stand the character up mid-meal.
+
+        "Run out" is "its icon is not in the buff bar": the key is pressed and the bot waits
+        until the icon shows (at most *_wait_s), pressing again up to BUFF_TRIES times; if it
+        never shows (out of food, in combat...) fishing goes on and the buff is tried again
+        after *_minutes. If the shipped icon cannot be loaded it goes by the clock: pressed on
+        the first cast, then every *_minutes, each time waiting out *_wait_s.
+
+        True when Stop or lost focus cut this short."""
         b = self.cfg.buffs
         pressed = False
-        for name, key, minutes, wait_s, doing in (
-            ("lure", b.lure_key, b.lure_minutes, b.lure_wait_s, "put on the lure"),
-            ("food", b.food_key, b.food_minutes, b.food_wait_s, "eat"),
+        for name, on, key, minutes, wait_s, doing in (
+            ("lure", b.lure_on, b.lure_key, b.lure_minutes, b.lure_wait_s, "put on the lure"),
+            ("food", b.food_on, b.food_key, b.food_minutes, b.food_wait_s, "eat"),
         ):
             now = self._clock()
-            if not key or now < self._buff_due.get(name, -math.inf):
+            if not on or not key or now < self._buff_due.get(name, -math.inf):
                 continue
-            if self._stop or self.input.is_game_focused(self.window) is False:
-                return True
-            self._press(key, name)
-            pressed = True
-            self._buff_due[name] = now + minutes * 60.0
-            self._change(
-                State.IDLE,
-                f"Pressed {key} to {doing}",
-                f"Casting in {wait_s:g} s; again in {minutes:g} min",
-            )
-            self._wait(wait_s)
+            icon = self._buff_icons.get(name)
+            if icon is not None and self._buff_seen(icon) is not False:
+                continue  # up, or the look failed: never eat or use a lure for nothing
+            tries = BUFF_TRIES if icon is not None else 1
+            for attempt in range(1, tries + 1):
+                if self._stop or self.input.is_game_focused(self.window) is False:
+                    return True
+                self._press(key, name)
+                pressed = True
+                pressed_at = self._clock()
+                try_note = f" (try {attempt} of {tries})" if attempt > 1 else ""
+                if icon is None:
+                    self._buff_due[name] = pressed_at + minutes * 60.0
+                    self._change(
+                        State.IDLE,
+                        f"Pressed {key} to {doing}",
+                        f"Casting in {wait_s:g} s; again in {minutes:g} min",
+                    )
+                    self._wait(wait_s)
+                    break
+                self._change(
+                    State.IDLE,
+                    f"Pressed {key} to {doing}{try_note}",
+                    f"Waiting up to {wait_s:g} s for its buff to show",
+                )
+                if self._wait_for_buff(icon, wait_s):
+                    took = self._clock() - pressed_at
+                    self._change(State.IDLE, f"The {name} buff is up after {took:.0f} s", "Casting")
+                    break
+                if self._stop:
+                    return True
+            else:
+                self._buff_due[name] = self._clock() + minutes * 60.0
+                self._emit(ev.BuffFailed(self._t(), name, key, tries, minutes))
         return pressed and (self._stop or self.input.is_game_focused(self.window) is False)
+
+    def _buff_seen(self, icon: Any) -> bool | None:
+        """Whether the buff's icon is in the buff bar; None when the grab failed."""
+        try:
+            return bool(
+                icon.seen(self.capturer.grab(icon.band(self.window.width, self.window.height)))
+            )
+        except Exception as e:
+            logger.debug(f"buff icon check failed: {e}")
+            return None
+
+    def _wait_for_buff(self, icon: Any, wait_s: float) -> bool:
+        """Wait up to `wait_s` for the buff's icon to show; True as soon as it does."""
+        deadline = self._clock() + wait_s
+        while not self._stop:
+            self._wait(min(BUFF_POLL_S, max(0.0, deadline - self._clock())))
+            if self._stop:
+                return False
+            if self._buff_seen(icon) is True:
+                self._wait(BUFF_SETTLE_S)
+                return True
+            if self._clock() >= deadline:
+                return False
+        return False
 
     def _acquire(self, now: float) -> None:
         frame = self.capturer.grab()
@@ -644,6 +703,15 @@ class FishingEngine:
 
     def _t(self) -> float:
         return self._elapsed()
+
+
+def _real_buff_icons(cfg: Config) -> dict[str, Any]:
+    from wowfish.vision.buff_icon import BuffIcon
+
+    return {
+        "lure": BuffIcon.load("lure") if cfg.buffs.lure_key else None,
+        "food": BuffIcon.load("food") if cfg.buffs.food_key else None,
+    }
 
 
 def _thumbnail(frame: np.ndarray, x: int, y: int, size: int) -> tuple[np.ndarray, Box]:

@@ -74,23 +74,30 @@ jump_chance = 0.0
 jump_key = "space"
 
 [buffs]
-# Put a lure on the pole and eat food again each time they run out. Both off by default: empty
-# key = off. Each is pressed before the first cast, then again every *_minutes.
+# Put a lure on the pole and eat food again each time they run out. Off until a key is set.
+# Before every cast the bot looks for the buff's icon at the top of the window (the hook with
+# a pink worm, the cheese of Well Fed). Missing = press the key, then wait until the icon shows
+# (up to *_wait_s), pressing again up to 3 times; if it never shows (out of lures or food)
+# fishing goes on and it is tried again after *_minutes.
+# Use the lure at all. false = never, keeping its key and icon for when you have lures again.
+lure_on = true
 # Keybind of an action bar macro that puts the lure on the pole, for example:
 #   /use Aquadynamic Fish Attractor
 #   /use 16
 lure_key = ""
-# How long the lure lasts, in minutes.
+# How long the lure lasts, in minutes: when to try again after it did not show.
 lure_minutes = 10.0
 # Seconds to wait after pressing lure_key, so the lure's cast finishes before the next cast.
 lure_wait_s = 6.0
+# As lure_on, for the food.
+food_on = true
 # Keybind of the food on your action bar (buff food, for Well Fed).
 food_key = ""
-# How long the food's buff lasts, in minutes.
+# How long the food's buff lasts, in minutes: when to try again after it did not show.
 food_minutes = 15.0
 # Seconds to sit and eat before casting again. Casting stands you up and stops the meal, so
-# make it long enough for the buff to land (most buff food: 10 s).
-food_wait_s = 12.0
+# make it longer than the food needs for its buff to land (15 s for most fishing food).
+food_wait_s = 17.0
 
 [gui]
 # While fishing, hide the main window behind the game and show a small bar over it with the

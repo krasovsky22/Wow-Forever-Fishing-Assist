@@ -68,6 +68,17 @@ class Caught(Event):
 
 
 @dataclass(frozen=True)
+class BuffFailed(Event):
+    """The buff's icon did not show after `tries` key presses (out of food or lures, in
+    combat, a wrong key); fishing goes on and the buff is tried again in `retry_minutes`."""
+
+    name: str  # "lure" | "food"
+    key: str
+    tries: int
+    retry_minutes: float
+
+
+@dataclass(frozen=True)
 class Timeout(Event):
     what: str  # "icon" | "bite" | "loot" | "cast" (the cast's hard limit, outside WAIT_BITE)
     after_s: float

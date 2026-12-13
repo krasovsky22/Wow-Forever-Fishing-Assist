@@ -51,6 +51,13 @@ def describe(event: ev.Event) -> str:
             return f"Pressed {key} to put on the lure"
         case ev.KeyPressed(key=key, why="food"):
             return f"Pressed {key} to eat"
+        case ev.BuffFailed(name=name, key=key, tries=tries, retry_minutes=minutes):
+            what = "Well Fed" if name == "food" else "lure"
+            return (
+                f"The {what} buff did not show after pressing {key} {tries} times (out of "
+                f"{'food' if name == 'food' else 'lures'}? wrong key?); fishing on, trying "
+                f"again in {minutes:g} min"
+            )
         case ev.KeyPressed(key=key):
             return f"Pressed {key} to interact"
         case ev.Caught(by_popup=True):
@@ -270,27 +277,40 @@ class Presenter:
         return seconds
 
     def save_buffs(
-        self, lure_key: str, lure_minutes: str, food_key: str, food_minutes: str
-    ) -> None:
-        """Save the lure and food keys and how long each lasts (Setup tab); an empty key turns
-        that one off. Raises ValueError with a plain message when a value is wrong."""
+        self,
+        lure_key: str, lure_minutes: str, lure_wait_s: str,
+        food_key: str, food_minutes: str, food_wait_s: str,
+    ) -> None:  # fmt: skip
+        """Save the lure and food keys, how long each lasts and how long to wait after pressing
+        it (Setup tab); an empty key turns that one off. Raises ValueError with a plain message
+        when a value is wrong."""
+        from wowfish.config import BUFF_WAIT_MAX_S
+
         new: dict[str, Any] = {}
-        for what, key, minutes in (
-            ("lure", lure_key, lure_minutes),
-            ("food", food_key, food_minutes),
+        for what, key, minutes, wait_s in (
+            ("lure", lure_key, lure_minutes, lure_wait_s),
+            ("food", food_key, food_minutes, food_wait_s),
         ):
             name = keys.normalize_key(key)
             if name and not keys.is_supported_key(name):
                 raise ValueError(f"unsupported key {name!r}: use a letter, digit, F1-F12, or space")
-            try:
-                mins = float(minutes)
-            except ValueError:
-                raise ValueError(f"{minutes.strip() or 'empty'} is not a number") from None
+            mins, wait = _number(minutes), _number(wait_s)
             if mins <= 0:
                 raise ValueError(f"how long the {what} lasts must be more than 0 minutes")
-            new[f"{what}_key"], new[f"{what}_minutes"] = name, mins
+            if not 0 <= wait <= BUFF_WAIT_MAX_S:
+                raise ValueError(f"the {what} wait must be 0-{BUFF_WAIT_MAX_S:g} seconds")
+            new[f"{what}_key"], new[f"{what}_minutes"], new[f"{what}_wait_s"] = name, mins, wait
         self.reload()  # a running bot may have saved a calibration since this was loaded
         buffs = replace(self.cfg.buffs, **new)
+        if buffs != self.cfg.buffs:
+            save_config(replace(self.cfg, buffs=buffs))
+            self.reload()
+
+    def save_buff_on(self, name: str, on: bool) -> None:
+        """Turn the lure or food on or off (Setup tab), keeping its key; used from the
+        next Start."""
+        self.reload()
+        buffs = replace(self.cfg.buffs, **{f"{name}_on": on})
         if buffs != self.cfg.buffs:
             save_config(replace(self.cfg, buffs=buffs))
             self.reload()
@@ -678,3 +698,10 @@ class Presenter:
         if self._meter is not None:
             self._meter.stop()
             self._meter = None
+
+
+def _number(text: str) -> float:
+    try:
+        return float(text)
+    except ValueError:
+        raise ValueError(f"{text.strip() or 'empty'} is not a number") from None

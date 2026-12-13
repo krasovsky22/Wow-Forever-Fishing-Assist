@@ -49,8 +49,9 @@ It watches for your bobber, listens for the splash, and loots the catch.</p>
 - 🖥️ **Start puts you in the game.** Start brings WoW to the front, and a small bar over it
   shows the state, catches, casts, catch rate and time, with Stop and Open buttons.
 - ⏸️ **Pauses when you alt-tab** and picks up where it left off when the game has focus again.
-- 🪱 **Keeps the lure and food up.** Optional keys for a lure macro and buff food, used
-  again each time they run out.
+- 🪱 **Keeps the lure and food up.** Optional keys for a lure macro and buff food. Before
+  every cast the bot looks for the lure and Well Fed icons in the buff bar, re-applies what is
+  missing and waits until the buff actually shows. Out of lures or food? Untick **Use**.
 - ⏲️ **Session limit**, optionally followed by a `/quit` macro to close the game.
 - 🎲 **Optional variation**: breaks, reaction delay, skipped bites, uneven key holds and
   random jumps. All off by default.
@@ -203,8 +204,9 @@ back to its default, or press **Reset settings** (top right of the app) or run
 | `gui.mini_bar` | `true` | While fishing, show the small bar over the game. `false` keeps the main window instead. |
 | `updates.check` | `true` | Look for a newer release when the app opens. |
 | `updates.skipped_version` | `""` | A release you chose to skip; it is not offered again, newer ones are. |
-| `buffs.lure_key` / `buffs.lure_minutes` | `""` / `10` | A key with a lure macro (`/use Aquadynamic Fish Attractor` then `/use 16`). Pressed before the first cast, then every `lure_minutes`; the bot waits `lure_wait_s` (6) for it to apply. Empty = off. |
-| `buffs.food_key` / `buffs.food_minutes` | `""` / `15` | A key with buff food. Eaten before the first cast, then every `food_minutes`; the bot sits `food_wait_s` (12) before casting. Empty = off. |
+| `buffs.lure_key` / `buffs.lure_minutes` / `buffs.lure_wait_s` | `""` / `10` / `6` | A key with a lure macro (`/use Aquadynamic Fish Attractor` then `/use 16`), how long the lure lasts, and the longest wait for it to go on. Before each cast the bot looks for the lure icon at the top of the window; if missing it presses the key and waits until the icon shows, 3 tries, then fishes on and retries after the minutes. Empty key = off. |
+| `buffs.food_key` / `buffs.food_minutes` / `buffs.food_wait_s` | `""` / `15` / `17` | A key with buff food, how long Well Fed lasts, and the longest time to sit and eat (most fishing food needs 15 s). Checked like the lure, by the Well Fed icon. Empty key = off. |
+| `buffs.lure_on` / `buffs.food_on` | `true` | **Use** tick boxes on the Setup tab. Off = never used, keeping the key for when you have lures or food again. |
 | `[behavior]` | all off | Breaks, reaction delay, skipped bites, key-hold jitter and random jumps. See the comments in the file. |
 
 ## Commands
