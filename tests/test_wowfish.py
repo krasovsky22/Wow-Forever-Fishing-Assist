@@ -725,27 +725,31 @@ def test_with_picked_icons_the_bot_waits_for_each_buff_to_show():
 
 
 def test_shipped_buff_icons_are_found_at_any_ui_size():
-    """The shipped lure and Well Fed icons are found in the top of the window whatever the UI
-    scale, are not mistaken for each other, and are not seen when the buff is gone."""
+    """Each shipped lure and Well Fed icon (every lure variant too) is found in the top of the
+    window whatever the UI scale, is not mistaken for the other buff, and is not seen when the
+    buff is gone."""
     rng = np.random.default_rng(3)
+    lure_n = len(buff_icon.BuffIcon.load("lure").templates)
+    assert lure_n >= 2  # the hook and worm, and the pink orb
     for h, ui in ((1836, 1.0), (1080, 1.0), (1440, 0.8), (1080, 1.25)):
-        w = h * 16 // 9
-        frame = rng.integers(60, 120, (h, w, 3), dtype=np.uint8)  # busy, like the game
-        icons = {n: buff_icon.BuffIcon.load(n) for n in ("lure", "food")}
-        x = w - 200
-        for icon in icons.values():
-            tpl = icon.template
-            size = round(tpl.shape[1] * h / buff_icon.REF_HEIGHT * ui)
-            frame[10 : 10 + size, x : x + size] = cv2.resize(tpl, (size, size))
-            x -= size + 15
-        for icon in icons.values():
-            bx, by, bw, bh = icon.band(w, h)
-            assert icon.seen(frame[by : by + bh, bx : bx + bw]), (h, ui)
-        gone = frame.copy()
-        gone[:, w - 400 :] = rng.integers(60, 120, (h, 400, 3), dtype=np.uint8)
-        for icon in icons.values():
-            bx, by, bw, bh = icon.band(w, h)
-            assert not icon.seen(gone[by : by + bh, bx : bx + bw]), (h, ui)
+        for variant in range(lure_n):
+            w = h * 16 // 9
+            frame = rng.integers(60, 120, (h, w, 3), dtype=np.uint8)  # busy, like the game
+            icons = {n: buff_icon.BuffIcon.load(n) for n in ("lure", "food")}
+            shown = {"lure": icons["lure"].templates[variant], "food": icons["food"].templates[0]}
+            x = w - 200
+            for tpl in shown.values():
+                size = round(tpl.shape[1] * h / buff_icon.REF_HEIGHT * ui)
+                frame[10 : 10 + size, x : x + size] = cv2.resize(tpl, (size, size))
+                x -= size + 15
+            for icon in icons.values():
+                bx, by, bw, bh = icon.band(w, h)
+                assert icon.seen(frame[by : by + bh, bx : bx + bw]), (h, ui, variant)
+            gone = frame.copy()
+            gone[:, w - 400 :] = rng.integers(60, 120, (h, 400, 3), dtype=np.uint8)
+            for icon in icons.values():
+                bx, by, bw, bh = icon.band(w, h)
+                assert not icon.seen(gone[by : by + bh, bx : bx + bw]), (h, ui, variant)
 
 
 class _AwayPond(_Pond):
