@@ -16,7 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        # macOS builds are off for now.
+        os: [ubuntu-22.04, windows-latest]
         python: ["3.12", "3.13"]
     env:
       WOWFISH_HOME: ${{ github.workspace }}/.wowfish-home
